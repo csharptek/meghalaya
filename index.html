@@ -400,11 +400,15 @@
       display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: white;
       font-weight: 700; font-size: 13px; padding: 9px 12px; border-radius: 10px; cursor: pointer; color: var(--dark);
     }
-    .stop-dist { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--slate); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+    .stop-dist { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--slate); }
+    .stop-dist .sd-row { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
     .stop-dist b { color: var(--dark); }
-    .stop-time { flex-basis: 100%; color: var(--primary); font-weight: 700; }
     .stop-dist-cum { font-size: 11px; font-weight: 600; opacity: .8; }
     .stop-dist-cum::before { content: '•'; margin-right: 6px; }
+    .sd-times { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sd-t { background: #f1f5f9; border-radius: 8px; padding: 4px 8px; color: var(--dark); font-weight: 700; font-size: 12px; line-height: 1.2; }
+    .sd-t small { display: block; font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--slate); }
+    .sd-next { margin-top: 6px; font-size: 11.5px; color: var(--primary); font-weight: 700; }
     .day-route-meta { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--slate); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .full-summary { padding: 14px 16px; }
     .day-start-line { flex-basis: 100%; font-size: 12px; font-weight: 700; color: var(--dark); display: flex; align-items: center; gap: 6px; margin-top: 4px; }
@@ -942,7 +946,7 @@
     const fmtDur = s => {
       if (s == null) return '—';
       const h = Math.floor(s / 3600), mn = Math.round((s % 3600) / 60);
-      return h ? `${h}h ${mn}m` : `${mn}m`;
+      return h ? (mn ? `${h}h ${mn}m` : `${h}h`) : `${mn}m`;
     };
     // Daily schedule: start time + default visit time by trek level (override with stop.visitMin / day.startTime)
     const DAY_START = '07:00';
@@ -952,7 +956,7 @@
       const t = Math.round(mins) % 1440, h = Math.floor(t / 60), m = t % 60;
       return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
     };
-    const visitMin = (stop, isLast) => stop.visitMin != null ? stop.visitMin : (stop.trek === 'Stay' ? 0 : (VISIT_MIN[stop.trekClass] ?? 45));
+    const visitMin = stop => stop.visitMin != null ? stop.visitMin : (stop.trek === 'Stay' ? 0 : (VISIT_MIN[stop.trekClass] ?? 45));
 
     const fmtDelta = (v, f) => (v >= 0 ? '+' : '−') + f(Math.abs(v));
     // Google Maps app links: use place IDs (exact place) when known, else coordinates
@@ -1247,11 +1251,9 @@
       const path = dayPath(day);
       const offset = path.length - day.stops.length; // 1: start is separate point, 0: start replaces stop 0
       const legs = r && Array.isArray(r.legs) && r.legs.length === path.length - 1 ? r.legs : null;
-      let cum = 0;
-      let clock = toMin(day.startTime || DAY_START);
-      day.stops.forEach((stop, idx) => {
-        const isLast = idx === day.stops.length - 1;
-        const el = document.getElementById(`dist-d${day.day}-${idx}`);
+      const approx = !(legs && r.road);
+      let cum = 0, clock = toMin(day.startTime || DAY_START);
+      const rows = day.stops.map((stop, idx) => {
         const pi = idx + offset;
         let leg = null;
         if (pi > 0) {
@@ -1259,16 +1261,28 @@
           cum += leg.distance || 0;
           clock += (leg.duration || 0) / 60;
         }
-        const arrive = clock, stay = visitMin(stop, isLast);
+        const arrive = clock;
+        const stay = leg ? visitMin(stop) : (stop.visitMin ?? 0);
         clock += stay;
+        return { stop, leg, from: pi > 0 ? path[pi - 1].name : null, cum, arrive, stay, depart: clock };
+      });
+      rows.forEach((x, idx) => {
+        const el = document.getElementById(`dist-d${day.day}-${idx}`);
         if (!el) return;
-        const timeHtml = `<span class="stop-time"><i class="fa-regular fa-clock"></i> ${leg ? 'Arrive' : 'Depart'} ~${fmtClock(arrive)}`
-          + (leg && stay ? ` • Leave ~${fmtClock(clock)}` : '') + `</span>`;
-        if (!leg) { el.innerHTML = `<i class="fa-solid fa-flag"></i> Start point • 0 km ${timeHtml}`; return; }
-        const from = path[pi - 1].name;
-        el.innerHTML = `<i class="fa-solid fa-car-side"></i> <b>${fmtKm(leg.distance)}</b> • ${fmtDur(leg.duration)} from ${esc(from)}`
-          + `<span class="stop-dist-cum">Day total: ${fmtKm(cum)}</span>${legs && r.road ? '' : ' <span class="stop-dist-cum">(approx.)</span>'}`
-          + timeHtml;
+        const next = rows[idx + 1];
+        const isStay = x.stop.trek === 'Stay';
+        let h = x.leg
+          ? `<div class="sd-row"><i class="fa-solid fa-car-side"></i> <b>${fmtKm(x.leg.distance)}</b> • ${fmtDur(x.leg.duration)} drive from ${esc(x.from)}<span class="stop-dist-cum">Day total: ${fmtKm(x.cum)}</span>${approx ? ' <span class="stop-dist-cum">(approx.)</span>' : ''}</div>`
+          : `<div class="sd-row"><i class="fa-solid fa-flag"></i> Start point • 0 km</div>`;
+        h += `<div class="sd-times">`;
+        if (x.leg) h += `<span class="sd-t"><small>Reach</small>${fmtClock(x.arrive)}</span>`;
+        if (isStay) h += `<span class="sd-t"><small>Stay</small>Overnight</span>`;
+        else if (x.stay) h += `<span class="sd-t"><small>Visit</small>${fmtDur(x.stay * 60)}</span>`;
+        if (!isStay && (next || !x.leg)) h += `<span class="sd-t"><small>Start next</small>${fmtClock(x.depart)}</span>`;
+        h += `</div>`;
+        if (next && !isStay) h += `<div class="sd-next"><i class="fa-solid fa-arrow-right"></i> Reach ${esc(next.stop.name)} ~${fmtClock(next.arrive)} (${fmtKm(next.leg.distance)}, ${fmtDur(next.leg.duration)})</div>`;
+        else if (!next && !isStay) h += `<div class="sd-next"><i class="fa-solid fa-flag-checkered"></i> Day ends ~${fmtClock(x.depart)}</div>`;
+        el.innerHTML = h;
       });
     }
 
