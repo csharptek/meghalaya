@@ -471,6 +471,14 @@
       .day-chips::-webkit-scrollbar { display: none; }
       body.sidebar-open .day-chips, body.search-open .day-chips { display: none; }
     }
+    /* Mobile: wrap day buttons instead of horizontal scroll (scroll was blocked by map/sidebar touch) */
+    @media (max-width: 900px) {
+      .day-chips { flex-wrap: wrap; overflow: visible; pointer-events: none; }
+      .day-chip { pointer-events: auto; height: 32px; padding: 0 9px; }
+      .filter-wrapper { white-space: normal; overflow: visible; padding: 10px 12px; }
+      .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+      .filter-btn { padding: 7px 12px; }
+    }
     .day-chip {
       --c: #059669;
       flex: 0 0 auto; min-width: 42px; height: 34px; padding: 0 10px; border-radius: 17px;
