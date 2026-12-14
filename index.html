@@ -400,6 +400,10 @@
       display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: white;
       font-weight: 700; font-size: 13px; padding: 9px 12px; border-radius: 10px; cursor: pointer; color: var(--dark);
     }
+    .stop-dist { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--slate); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+    .stop-dist b { color: var(--dark); }
+    .stop-dist-cum { font-size: 11px; font-weight: 600; opacity: .8; }
+    .stop-dist-cum::before { content: '•'; margin-right: 6px; }
     .day-route-meta { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--slate); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .full-summary { padding: 14px 16px; }
     .day-start-line { flex-basis: 100%; font-size: 12px; font-weight: 700; color: var(--dark); display: flex; align-items: center; gap: 6px; margin-top: 4px; }
@@ -1071,7 +1075,7 @@
             headers: {
               'Content-Type': 'application/json',
               'X-Goog-Api-Key': CFG.googleMapsApiKey,
-              'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex'
+              'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex,routes.legs.distanceMeters,routes.legs.duration'
             },
             body: JSON.stringify(body)
           });
@@ -1085,6 +1089,7 @@
               distance: r.distanceMeters ?? null,
               duration: r.duration ? parseFloat(r.duration) : null,
               order: Array.isArray(order) && order.length === mid.length && order[0] !== -1 ? order : null,
+              legs: Array.isArray(r.legs) ? r.legs.map(l => ({ distance: l.distanceMeters ?? null, duration: l.duration ? parseFloat(l.duration) : null })) : null,
               road: true
             };
           }
@@ -1105,12 +1110,18 @@
             distance: r.legs.reduce((a, l) => a + (l.distance ? l.distance.value : 0), 0),
             duration: r.legs.reduce((a, l) => a + (l.duration ? l.duration.value : 0), 0),
             order: optimize ? r.waypoint_order : null,
+            legs: r.legs.map(l => ({ distance: l.distance ? l.distance.value : null, duration: l.duration ? l.duration.value : null })),
             road: true
           };
         } catch (e) { console.warn('Directions failed, using straight line', e); }
         let dist = 0;
-        for (let i = 1; i < coordsList.length; i++) dist += haversine(coordsList[i - 1], coordsList[i]);
-        return { path: pts, distance: dist * 1.4, duration: dist * 1.4 / 8.3, order: null, road: false };
+        const legs = [];
+        for (let i = 1; i < coordsList.length; i++) {
+          const d = haversine(coordsList[i - 1], coordsList[i]) * 1.4;
+          dist += d;
+          legs.push({ distance: d, duration: d / 8.3 });
+        }
+        return { path: pts, distance: dist, duration: dist / 8.3, order: null, legs, road: false };
       })();
       routeCache.set(key, p);
       p.then(r => { if (!r.road) routeCache.delete(key); });
@@ -1175,6 +1186,7 @@
                   <span class="stop-name">${esc(stop.name)}</span>
                   <span class="badge-trek ${stop.trekClass}">${esc(stop.trek)}</span>
                 </div>
+                <div class="stop-dist" id="dist-d${day.day}-${idx}"><i class="fa-solid fa-spinner fa-spin"></i> Calculating distance…</div>
                 <p class="stop-desc">${esc(stop.desc)}</p>
                 <div class="stop-links">
                   <a class="map-link-btn" href="${stop.mapLink}" target="_blank" rel="noopener" onclick="event.stopPropagation()">
@@ -1214,8 +1226,31 @@
     function setDayMeta(day, r) {
       const el = document.getElementById(`meta-day-${day.day}`);
       if (!el) return;
-      if (dayPath(day).length < 2) { el.innerHTML = '<i class="fa-solid fa-location-dot"></i> Single stop'; return; }
+      if (dayPath(day).length < 2) { el.innerHTML = '<i class="fa-solid fa-location-dot"></i> Single stop'; setStopDistances(day, r); return; }
       el.innerHTML = `<i class="fa-solid fa-road"></i> ${fmtKm(r.distance)} • <i class="fa-regular fa-clock"></i> ${fmtDur(r.duration)} drive${r.road ? '' : ' (approx.)'}`;
+      setStopDistances(day, r);
+    }
+
+    // Per-stop leg distance (from previous stop / day start)
+    function setStopDistances(day, r) {
+      const path = dayPath(day);
+      const offset = path.length - day.stops.length; // 1: start is separate point, 0: start replaces stop 0
+      const legs = r && Array.isArray(r.legs) && r.legs.length === path.length - 1 ? r.legs : null;
+      let cum = 0;
+      day.stops.forEach((stop, idx) => {
+        const el = document.getElementById(`dist-d${day.day}-${idx}`);
+        const pi = idx + offset;
+        let leg = null;
+        if (pi > 0) {
+          leg = legs ? legs[pi - 1] : (() => { const d = haversine(path[pi - 1].coords, path[pi].coords) * 1.4; return { distance: d, duration: d / 8.3 }; })();
+          cum += leg.distance || 0;
+        }
+        if (!el) return;
+        if (!leg) { el.innerHTML = `<i class="fa-solid fa-flag"></i> Start point • 0 km`; return; }
+        const from = path[pi - 1].name;
+        el.innerHTML = `<i class="fa-solid fa-car-side"></i> <b>${fmtKm(leg.distance)}</b> • ${fmtDur(leg.duration)} from ${esc(from)}`
+          + `<span class="stop-dist-cum">Day total: ${fmtKm(cum)}</span>${legs && r.road ? '' : ' <span class="stop-dist-cum">(approx.)</span>'}`;
+      });
     }
 
     function popupHtml(day, stop) {
